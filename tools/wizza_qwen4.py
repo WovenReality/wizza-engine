@@ -545,8 +545,15 @@ def view_source(primary):
     return bool(view_capability(primary))
 
 
+def amd_requested():
+    """start-amd.cmd sets this. Nothing selects the AMD engine by itself yet."""
+    return os.environ.get('WIZZA_BACKEND', '').lower() in ('hip', 'amd')
+
+
 def rtx_visible(hw, *, flash=False):
     """Only use the RTX side build on a compatible selection of CUDA devices."""
+    if amd_requested():
+        return False
     cards = getattr(hw, 'gpus', ()) or ()
     mask = os.getenv('CUDA_VISIBLE_DEVICES')
     if mask is not None:
@@ -589,6 +596,9 @@ def direct_runtime(root, primary, hw):
 def expert_runtime(root, primary):
     """Prefer the installed general runtime. A side-by-side build handles extra formats."""
     ext = '.exe' if os.name == 'nt' else ''
+    if amd_requested():
+        amd = root / 'bin' / 'amd' / ('wizza-engine' + ext)
+        return amd, expert_support(root, primary, exe=amd)
     main = root / 'bin' / ('wizza-engine' + ext)
     reason = expert_support(root, primary, exe=main)
     if not reason:

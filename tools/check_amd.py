@@ -1,0 +1,36 @@
+"""Offline checks for the experimental AMD start path. No GPU or model required."""
+from pathlib import Path
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+import wizza_amd
+import wizza_qwen4 as q
+
+
+class AmdTest(unittest.TestCase):
+    def test_no_cuda_settings_survive(self):
+        cfg = dict(exe="bin/amd/wizza-engine.exe", backend="cuda", auto_tune=True,
+                   env={"WIZZA_SM89_PERF": "1"},
+                   args=["--pack", "p", "--native", "n", "--draft", "dflash2", "--kv-grow",
+                         "--pcie-frac", "0", "--ple-gguf", "x", "--ple-io", "mmap"])
+        out = wizza_amd.configure(cfg)
+        self.assertEqual(out["args"][:8], ["--pack", "p", "--native", "n", "--ple-gguf", "x", "--ple-io", "mmap"])
+        for flag in ("--draft", "--kv-grow", "--pcie-frac"):
+            self.assertNotIn(flag, out["args"])
+        self.assertFalse(any(k.startswith("WIZZA_") for k in out["env"]))
+        self.assertFalse(out["auto_tune"])
+        self.assertEqual(cfg["backend"], "cuda")
+
+    def test_engine_choice(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(q, "expert_support", return_value=""):
+            for value, folder in (("hip", "amd"), ("", "bin")):
+                with patch.dict(os.environ, {"WIZZA_BACKEND": value}):
+                    self.assertEqual(q.expert_runtime(Path(tmp), None)[0].parent.name, folder)
+
+
+if __name__ == "__main__":
+    unittest.main()

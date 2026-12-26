@@ -46,6 +46,16 @@ bin\amd\wizza-device.exe --selftest
 
 An integrated Radeon can be device 0. Set `HIP_VISIBLE_DEVICES` to the number of the card you want.
 
+## First model run (Windows)
+
+`start-amd.cmd` starts the server with the AMD engine, no drafting and a 32K context. It needs both shards of a Qwen4-35B-A3B GGUF in one folder:
+
+```bat
+start-amd.cmd models\qwen4-35b-a3b-iq2-xs-atomic
+```
+
+Settings are in `server/wizza_amd.py`. `WIZZA.cmd` still only starts NVIDIA engines.
+
 ## Known gaps
 
 - The Python server detects GPUs through NVML, so AutoTune and telemetry do not see AMD cards. The launcher does not offer the AMD engine.

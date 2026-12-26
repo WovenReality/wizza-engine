@@ -543,6 +543,11 @@ def build_auto_config(
         chosen = describe_model(wizza_root, gp, root_dir, info)
 
     check_model_files(chosen.primary_gguf)
+    amd = q4.amd_requested()
+    if amd:
+        if chosen.arch != "qwen4exp" or chosen.block_count != 40:
+            raise ValueError("The AMD launcher only runs Qwen4-35B-A3B for now.")
+        chosen.config_file = None  # Curated presets hold CUDA settings.
     # Preserve exact curated dense pairs even when passed a bare GGUF.
     flash_template = preset_map["flashnext"]
     if chosen.config_file != flash_template and chosen.config_file is not None and chosen.config_file.is_file() and (not p_cand.is_file() or (chosen.backend == "universal" and not chosen.expert_count)):
@@ -567,6 +572,8 @@ def build_auto_config(
         try:
             qwen_exe, features, direct_views = q4.direct_runtime(wizza_root, chosen.primary_gguf, hw)
         except q4.Unsupported as exc:
+            if amd:
+                raise ValueError(f"AMD engine: {exc}") from exc
             print(f"[wizza] {exc}. Using Universal GGUF with original weights.", flush=True)
             chosen.backend = "universal"
     if chosen.backend == "hypercore" and chosen.block_count == 48:
@@ -645,7 +652,9 @@ def build_auto_config(
             df2_path = dv_path = None
         if not dv_path:
             df2_path = None
-        if chosen.mtp_path is None and (not df2_path or mode in ("hyper","turbo")):
+        if amd:
+            df2_path = dv_path = chosen.mtp_path = None
+        elif chosen.mtp_path is None and (not df2_path or mode in ("hyper","turbo")):
             chosen.mtp_path = q4.prepare_mtp(chosen.primary_gguf, chosen.pack_dir)
 
         args: list[str] = [
@@ -790,8 +799,14 @@ def build_auto_config(
             "args": args,
         }
         pseudo = wizza_root / "config" / f"wizza-auto-{chosen.key}.json"
+        if amd:
+            import wizza_amd
+            return wizza_amd.configure(cfg), pseudo, f"AMD (HIP, experimental) '{chosen.title}'{pack_note}"
         cfg["_auto_ada"] = True
         return cfg, pseudo, f"Auto-Routed '{chosen.title}' (arch={chosen.arch}, {chosen.block_count}L) -> HyperCore v2.3 ({Path(exe_rel).name}){pack_note}"
+
+    if amd:
+        raise ValueError("The AMD engine cannot use this GGUF. See the message above.")
 
     # 4B. Auto-generate Universal GGUF config (`bin/wizza-gguf.exe`) for ANY other architecture
     # Base flags stay hardware-neutral; `auto_tune_config()` (Real VRAM Budget Solver) then computes exact
