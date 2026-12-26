@@ -653,7 +653,12 @@ def build_auto_config(
         if not dv_path:
             df2_path = None
         if amd:
+            import wizza_amd
             df2_path = dv_path = chosen.mtp_path = None
+            if wizza_amd.mtp_requested():
+                chosen.mtp_path = q4.prepare_mtp(chosen.primary_gguf, chosen.pack_dir)
+                if chosen.mtp_path is None:
+                    raise ValueError("This GGUF has no usable MTP layer. Run start-amd.cmd without mtp.")
         elif chosen.mtp_path is None and (not df2_path or mode in ("hyper","turbo")):
             chosen.mtp_path = q4.prepare_mtp(chosen.primary_gguf, chosen.pack_dir)
 
@@ -800,7 +805,6 @@ def build_auto_config(
         }
         pseudo = wizza_root / "config" / f"wizza-auto-{chosen.key}.json"
         if amd:
-            import wizza_amd
             return wizza_amd.configure(cfg), pseudo, f"AMD (HIP, experimental) '{chosen.title}'{pack_note}"
         cfg["_auto_ada"] = True
         return cfg, pseudo, f"Auto-Routed '{chosen.title}' (arch={chosen.arch}, {chosen.block_count}L) -> HyperCore v2.3 ({Path(exe_rel).name}){pack_note}"

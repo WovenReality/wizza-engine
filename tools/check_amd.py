@@ -17,13 +17,23 @@ class AmdTest(unittest.TestCase):
                    env={"WIZZA_SM89_PERF": "1"},
                    args=["--pack", "p", "--native", "n", "--draft", "dflash2", "--kv-grow",
                          "--pcie-frac", "0", "--ple-gguf", "x", "--ple-io", "mmap"])
-        out = wizza_amd.configure(cfg)
+        with patch.dict(os.environ, {"WIZZA_AMD_DRAFT": ""}):
+            out = wizza_amd.configure(cfg)
         self.assertEqual(out["args"][:8], ["--pack", "p", "--native", "n", "--ple-gguf", "x", "--ple-io", "mmap"])
         for flag in ("--draft", "--kv-grow", "--pcie-frac"):
             self.assertNotIn(flag, out["args"])
         self.assertFalse(any(k.startswith("WIZZA_") for k in out["env"]))
         self.assertFalse(out["auto_tune"])
         self.assertEqual(cfg["backend"], "cuda")
+
+    def test_mtp_is_opt_in(self):
+        cfg = dict(args=["--pack", "p", "--mtp", "m"], env={})
+        for value, on in (("", False), ("mtp", True)):
+            with patch.dict(os.environ, {"WIZZA_AMD_DRAFT": value}):
+                out = wizza_amd.configure(cfg)
+            self.assertEqual("--mtp" in out["args"], on)
+            self.assertEqual(out["args"].count("--spec"), 1)
+            self.assertEqual(out["drafting"], "mtp" if on else "none")
 
     def test_engine_choice(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(q, "expert_support", return_value=""):
