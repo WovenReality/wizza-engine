@@ -461,9 +461,12 @@ def _print_wizza_banner(cfg_path: Path, cfg: dict[str, Any], host: str, port: in
         )
     if cfg.get("_df2_quant"):
         drafter_desc = cfg["drafter_label"]
+    if cfg.get("backend") == "hip":
+        drafter_desc = "MTP (the model's own draft layer)" if "--mtp" in args else "Off"
+        route_desc = "Exact router"
     preset_tag = "MUSE GLIMMER" if is_muse else cfg_path.stem.upper()
     backend = dense_label(cfg).upper() if is_muse else ("GGUF" if is_universal else "HYPERCORE")
-    sub = f"  [ WIZZA ENGINE v2.5.15 // {backend} // NVIDIA CUDA ]"
+    sub = f"  [ WIZZA ENGINE v2.5.15 // {backend} // {'AMD HIP (EXPERIMENTAL)' if cfg.get('backend') == 'hip' else 'NVIDIA CUDA'} ]"
     model = cfg.get("model_name") or cfg.get("family") or "Local model"
     fields = [
         ("Preset", preset_tag),
@@ -1062,9 +1065,15 @@ class _WizzaServerRuntime:
             self.log_path = WIZZA_ROOT / "logs" / "wizza-hypercore.log"
         self.log_parser = WizzaLogParser(self.log_path)
         self.win_sys = WizzaWinSys()
-        self.nvml = WizzaNvml(int(cfg.get("gpu") or 0))
-        self.gpu_name = self.nvml.name() if self.nvml.ok() else "NVIDIA CUDA GPU"
-        self.gpu_arch = self.nvml.arch_label() if self.nvml.ok() else "NVIDIA CUDA"
+        self.amd = cfg.get("backend") == "hip"
+        if self.amd:
+            from wizza_amd_gpu import AmdGpu
+            self.nvml = AmdGpu(WIZZA_ROOT / cfg["exe"])
+            self.gpu_name, self.gpu_arch = self.nvml.name(), self.nvml.arch_label()
+        else:
+            self.nvml = WizzaNvml(int(cfg.get("gpu") or 0))
+            self.gpu_name = self.nvml.name() if self.nvml.ok() else "NVIDIA CUDA GPU"
+            self.gpu_arch = self.nvml.arch_label() if self.nvml.ok() else "NVIDIA CUDA"
         if self.engine_kind == "llamacpp":
             self.engine: Any = WizzaLlamaCppBridge(cfg, self.log_path)
         else:
@@ -1832,7 +1841,8 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
                     "vram_total_mib": round((gpu_now.get("mem_total") or 0) / 1048576.0, 1),
                     "temp_c": gpu_now.get("temp") or 0,
                     "power_w": round(gpu_now.get("power") or 0.0, 1),
-                    "power_limit_w": round(gpu_now.get("power_limit") or 220.0, 1),
+                    "power_limit_w": (round(gpu_now.get("power_limit") or 220.0, 1)
+                                      if gpu_now.get("power_limit") or not rt.amd else None),
                     "pcie_gen": gpu_now.get("pcie_gen") or 4,
                     "pcie_gen_max": gpu_now.get("pcie_gen_max") or 4,
                     "pcie_width": gpu_now.get("pcie_width") or 16,

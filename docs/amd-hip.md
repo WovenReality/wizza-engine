@@ -48,28 +48,35 @@ An integrated Radeon can be device 0. Set `HIP_VISIBLE_DEVICES` to the number of
 
 ## First model run (Windows)
 
-`start-amd.cmd` starts the server with the AMD engine, no drafting and a 32K context. It needs both shards of a Qwen4-35B-A3B GGUF in one folder:
+`start-amd.cmd` starts the server with the AMD engine and a 32K context. It needs both shards of a Qwen4-35B-A3B GGUF in one folder:
 
 ```bat
 start-amd.cmd models\qwen4-35b-a3b-iq2-xs-atomic
 ```
 
-Add `mtp` as the first word to turn on drafting with the model's own MTP layer: `start-amd.cmd mtp`.
+Drafting uses the model's own MTP layer and is on when the GGUF has one. Turn it off with `start-amd.cmd nomtp`.
 
-First results on an RX 6700 XT 12 GB, 32 GB RAM, Windows, `AD-IQ2_XS`, no drafting. One run each:
+`WIZZA.cmd` also starts the AMD engine when `bin\amd` holds one and no NVIDIA driver is installed. Set `WIZZA_BACKEND=cuda` to prevent that, or `WIZZA_BACKEND=hip` to choose AMD on a PC with both.
 
-| Prompt | Read | Decode |
+## Results
+
+RX 6700 XT 12 GB, 32 GB RAM, Windows, `AD-IQ2_XS`, 32K context, 2026-12-26.
+
+| Test | Drafting off | MTP drafting |
 | --- | --- | --- |
-| 36 tokens | 84.0 tok/s | 52.6 tok/s |
-| 3,468 tokens | 684.0 tok/s | 56.2 tok/s |
+| Coding prompt, run 1 | 55.6 tok/s | 86.1 tok/s |
+| Coding prompt, run 2 | 59.2 tok/s | 96.2 tok/s |
+| Drafts accepted | n/a | 2,560 of 3,263 |
+| Experts in VRAM | 6,689 of 10,240 | 5,954 of 10,240 |
 
-Both answers were correct. Long contexts and output parity are untested.
+A 3,468-token prompt was read at 684 tok/s without drafting. The generated code passed its own tests and 5,000 random comparisons in all four runs. This is one prompt on one card, not a benchmark suite.
 
-Settings are in `server/wizza_amd.py`. `WIZZA.cmd` still only starts NVIDIA engines.
+Settings are in `server/wizza_amd.py`.
 
 ## Known gaps
 
-- The Python server detects GPUs through NVML, so AutoTune and telemetry do not see AMD cards. The launcher does not offer the AMD engine.
+- AutoTune does not run on AMD. The engine uses its own defaults for each architecture.
+- Telemetry reads the driver's ADL library on Windows and sysfs on Linux. PCIe traffic is not reported.
 - `rtx_tune.cpp` skips cards without "RTX" in their name. AMD uses the default kernel layouts.
 - DFlash2 for Qwen4 is untested on AMD. Strata does not offer that combination and uses MTP drafting.
 - The Muse and Mistral workers are separate CUDA builds and are not covered.

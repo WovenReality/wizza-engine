@@ -183,6 +183,9 @@ def _launch_mode(mode: str, color: bool, extra_args: list[str] | None = None, ex
         "muse": ("MUSE GLIMMER", WIZZA_ROOT / "config" / "wizza-muse-glimmer-30b.json"),
     }
     label, cfg_path = cfg_map[mode]
+    if _amd() and mode in ("flashnext", "mistral5", "muse"):
+        print("[wizza] The AMD engine only runs Qwen4-35B-A3B for now.")
+        return 1
     if mode in ("focus", "turbo", "lossless", "hyper"):
         models = [m for m in _library() if _qwen(m)]
         if models:
@@ -381,8 +384,13 @@ def _qwen(model: DiscoveredModel) -> bool:
     return model.arch == "qwen4exp" and model.block_count == 40
 
 
+def _amd() -> bool:
+    from wizza_qwen4 import amd_requested
+    return amd_requested()
+
+
 def _has_modes(model: DiscoveredModel) -> bool:
-    return _qwen(model) and model.backend == "hypercore"
+    return not _amd() and _qwen(model) and model.backend == "hypercore"
 
 
 def _label(model: DiscoveredModel) -> str:
@@ -496,6 +504,8 @@ def _choose_mode(ui, model, current, status, advanced=False):
 
 
 def _preset_path(model, mode):
+    if _amd():
+        return None  # Curated presets hold CUDA settings.
     path = model.config_file
     if path and path.name == "wizza-qwen4-focus.json":
         return path.with_name(f"wizza-qwen4-{mode}.json")
@@ -538,7 +548,7 @@ def _prepare(model, mode):
     else:
         print("  Preparing " + _label(model) + "…", flush=True)
         cfg, _, _ = build_auto_config(model.primary_gguf, WIZZA_ROOT, mode=mode)
-        suffix = "flashnext" if model.arch == "qwen4exp" and model.block_count == 48 else mode
+        suffix = "amd" if _amd() else "flashnext" if model.arch == "qwen4exp" and model.block_count == 48 else mode
         path = WIZZA_ROOT / "cache/launcher" / f"{model.key}-{suffix}.json"
         _write_json(path, cfg)
     if os.name == "nt" and not (WIZZA_ROOT / cfg["exe"]).is_file():
@@ -654,6 +664,10 @@ def _interactive(color: bool, ansi_ok: bool = False) -> int:
     _set_title("Wizza Engine  ·  Launcher")
     model, mode, hint = _restore(_library())
     hw = probe_hardware(WIZZA_ROOT)
+    amd_gpu = None
+    if _amd():
+        from wizza_amd_gpu import AmdGpu
+        amd_gpu = AmdGpu()
     monitor = WizzaWinSys() if sys.platform == "win32" else None
     while True:
         data = telemetry()
@@ -673,10 +687,14 @@ def _interactive(color: bool, ansi_ok: bool = False) -> int:
             tuning = "AutoTune"
             if _qwen(model):
                 tuning += "  ·  " + (mode.title() if _has_modes(model) else "Universal GGUF")
+            if _amd():
+                tuning = "AMD engine (experimental)"
             fields.append(("Tuning", tuning))
         gpu = hw.primary_gpu
         if gpu:
             fields.append(("GPU", f"{gpu.name.replace('NVIDIA GeForce ', '')}  ·  {gpu.vram_total_gib:.0f} GiB"))
+        elif amd_gpu and amd_gpu.ok():
+            fields.append(("GPU", f"{amd_gpu.name()}  ·  {amd_gpu.read()['mem_total'] / 2**30:.0f} GiB"))
         system = data.get("system") or (monitor.read() if monitor else {})
         fields.extend(host_specs(hw, system))
         if running and not same:
@@ -762,6 +780,8 @@ def _pause() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from wizza_amd import activate
+    activate(WIZZA_ROOT)
     with _console_scroll():
         return _main(argv)
 

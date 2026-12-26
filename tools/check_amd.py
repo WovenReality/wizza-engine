@@ -26,14 +26,55 @@ class AmdTest(unittest.TestCase):
         self.assertFalse(out["auto_tune"])
         self.assertEqual(cfg["backend"], "cuda")
 
-    def test_mtp_is_opt_in(self):
+    def test_mtp_can_be_turned_off(self):
         cfg = dict(args=["--pack", "p", "--mtp", "m"], env={})
-        for value, on in (("", False), ("mtp", True)):
+        for value, on in (("off", False), ("", True), ("mtp", True)):
             with patch.dict(os.environ, {"WIZZA_AMD_DRAFT": value}):
                 out = wizza_amd.configure(cfg)
             self.assertEqual("--mtp" in out["args"], on)
             self.assertEqual(out["args"].count("--spec"), 1)
             self.assertEqual(out["drafting"], "mtp" if on else "none")
+
+    def test_mtp_needs_the_layer(self):
+        with patch.dict(os.environ, {"WIZZA_AMD_DRAFT": ""}):
+            self.assertEqual(wizza_amd.configure(dict(args=["--pack", "p"], env={}))["drafting"], "none")
+
+    def test_activate_only_without_nvidia(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for built, choice, nvidia, want in ((False, "", False, False), (True, "", False, True), (True, "", True, False),
+                                                (True, "hip", True, True), (True, "cuda", False, False)):
+                folder = Path(tmp) / str(built) / "bin/amd"
+                folder.mkdir(parents=True, exist_ok=True)
+                if built:
+                    (folder / ("wizza-engine.exe" if os.name == "nt" else "wizza-engine")).touch()
+                    (folder / "env.cmd").write_text('@set "PATH=/rocm/bin;%PATH%"\n')
+                with patch.dict(os.environ, {"WIZZA_BACKEND": choice, "PATH": "/x"}), \
+                        patch.object(wizza_amd, "_nvidia", return_value=nvidia):
+                    self.assertEqual(wizza_amd.activate(folder.parents[1]), want)
+                    if want:
+                        self.assertEqual(os.environ["PATH"].split(os.pathsep)[0], "/rocm/bin")
+
+    def test_telemetry(self):
+        import wizza_amd_gpu as gpu
+        log = gpu._Log()
+        for i, v in ((gpu.EDGE, 61), (gpu.ACTIVITY, 97)):
+            log.sensors[i].supported, log.sensors[i].value = 1, v
+        self.assertEqual(gpu.from_sensors(log), {"util": 97, "temp": 61})
+        text = ("device 0: AMD Radeon(TM) Graphics\n  arch gfx1036, 0.5 GiB, wave32\n  cannot run: x\n"
+                "device 1: AMD Radeon RX 6700 XT\n  arch gfx1031, 12.0 GiB, wave32\n")
+        self.assertEqual(gpu.parse_devices(text), ("AMD Radeon RX 6700 XT", "gfx1031"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for card, total in (("card0", 512), ("card1", 12288)):
+                mon = Path(tmp) / card / "device/hwmon/hwmon3"
+                mon.mkdir(parents=True)
+                for name, value in (("mem_info_vram_total", total * gpu.MIB), ("mem_info_vram_used", 100 * gpu.MIB),
+                                    ("gpu_busy_percent", 50)):
+                    (mon.parents[1] / name).write_text(str(value))
+                (mon / "temp1_input").write_text("61000")
+                (mon / "power1_average").write_text("150000000")
+            got = gpu.AmdGpu(source=gpu._Sysfs(tmp)).read()
+        self.assertEqual((got["mem_total"], got["util"], got["temp"], got["power"]), (12288 * gpu.MIB, 50, 61, 150))
+        self.assertNotIn("power_limit", got)
 
     def test_q8_blocks(self):
         import numpy as np
