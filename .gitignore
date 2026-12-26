@@ -10,6 +10,7 @@ bin/
 # Build artifacts & compiled objects
 native-v2/build/
 native-v2/build-*/
+native-v2/.rocm-win/
 build/
 *.obj
 *.o
