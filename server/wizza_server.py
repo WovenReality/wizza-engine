@@ -1843,11 +1843,12 @@ class WizzaHTTPHandler(BaseHTTPRequestHandler):
                     "power_w": round(gpu_now.get("power") or 0.0, 1),
                     "power_limit_w": (round(gpu_now.get("power_limit") or 220.0, 1)
                                       if gpu_now.get("power_limit") or not rt.amd else None),
-                    "pcie_gen": gpu_now.get("pcie_gen") or 4,
-                    "pcie_gen_max": gpu_now.get("pcie_gen_max") or 4,
-                    "pcie_width": gpu_now.get("pcie_width") or 16,
-                    "pcie_rx_mb_s": round(gpu_now.get("pcie_rx_mb") or 0.0, 1),
-                    "pcie_tx_mb_s": round(gpu_now.get("pcie_tx_mb") or 0.0, 1),
+                    # AMD's driver reports no PCIe generation or traffic here. Say so, not 4 and 0.
+                    "pcie_gen": gpu_now.get("pcie_gen") or (None if rt.amd else 4),
+                    "pcie_gen_max": gpu_now.get("pcie_gen_max") or (None if rt.amd else 4),
+                    "pcie_width": gpu_now.get("pcie_width") or (None if rt.amd else 16),
+                    "pcie_rx_mb_s": None if rt.amd else round(gpu_now.get("pcie_rx_mb") or 0.0, 1),
+                    "pcie_tx_mb_s": None if rt.amd else round(gpu_now.get("pcie_tx_mb") or 0.0, 1),
                     "series": history,
                     "available": bool(gpu_now.get("mem_total")),
                 },

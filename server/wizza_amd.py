@@ -67,5 +67,6 @@ def configure(cfg, *, context=32768):
     else:
         args += ["--spec", "2"]
     return {**cfg, "args": args, "backend": "hip", "drafting": "mtp" if mtp else "none", "auto_tune": False,
+            "drafter_label": "MTP" if mtp else "No drafting",
             "engine_ready_s": 900, "max_context": context, "lib_dirs": ["bin/amd"],
             "engine_brand": "WIZZA ENGINE - AMD HIP (EXPERIMENTAL)", "env": env}

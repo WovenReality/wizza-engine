@@ -2328,9 +2328,10 @@ def auto_tune_config(
     if not enabled or not hw.gpus:
         if enabled and not hw.gpus:
             warnings.append("NVML unavailable — keeping static config defaults")
+        amd = cfg.get("backend") == "hip"
         rep = AutoTuneReport(
             enabled=enabled and bool(hw.gpus),
-            preset_kind=preset,
+            preset_kind="amd" if amd else preset,
             vram_tier="manual",
             ram_tier="manual",
             arch_tier="manual",
@@ -2341,7 +2342,7 @@ def auto_tune_config(
             max_context=int(_get_arg(args, "--max-context", "262144") or 262144),
             prefill_chunk=_get_arg(args, "--prefill", "auto:16384") or "auto:16384",
             prefill_ring=env.get("WIZZA_PREFILL_RING", "auto"),
-            drafter_label="Hybrid MTP+DFlash2" if env.get("WIZZA_DRAFT_AUTO_LANG") == "1" else "DFlash2 Q4",
+            drafter_label=cfg["drafter_label"] if amd else "Hybrid MTP+DFlash2" if env.get("WIZZA_DRAFT_AUTO_LANG") == "1" else "DFlash2 Q4",
             gdn_tc_label=f"NP={env.get('WIZZA_GDN_TC_NP', '3')}" if env.get("WIZZA_GDN_TC") == "1" else "off",
             ple_io=_get_arg(args, "--ple-io", "mmap") or "mmap",
             conv_cache_mib=int(_get_arg(args, "--conversation-cache-mib", "6144") or 6144),

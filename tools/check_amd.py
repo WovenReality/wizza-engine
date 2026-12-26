@@ -34,6 +34,7 @@ class AmdTest(unittest.TestCase):
             self.assertEqual("--mtp" in out["args"], on)
             self.assertEqual(out["args"].count("--spec"), 1)
             self.assertEqual(out["drafting"], "mtp" if on else "none")
+            self.assertEqual(out["drafter_label"], "MTP" if on else "No drafting")
 
     def test_mtp_needs_the_layer(self):
         with patch.dict(os.environ, {"WIZZA_AMD_DRAFT": ""}):
