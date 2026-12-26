@@ -149,3 +149,7 @@ python tools/run_checks.py
 ```
 
 Scripts that need a live server, a GPU, a GGUF file or Playwright are listed as skipped; run those directly when the required setup is available.
+
+## Credits
+
+The native engine in `native-v2/engine` derives from [Strata](https://github.com/Niko1221/Strata) v0.2.25, MIT, Copyright (c) 2026 Niko1221 and the Strata contributors. The notice is in [`native-v2/LICENSE`](native-v2/LICENSE).
