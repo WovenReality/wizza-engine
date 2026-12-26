@@ -16,6 +16,7 @@ if not exist "bin\amd\wizza-engine.exe" (echo Build the AMD engine first: native
 if not exist "%MODEL%" (echo Model not found: %MODEL% & exit /b 1)
 if not exist ".venv\Scripts\python.exe" py -3 -m venv .venv || exit /b 1
 ".venv\Scripts\python.exe" -c "import jinja2, numpy, PIL, regex" >nul 2>nul || ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt || exit /b 1
+if defined WIZZA_AMD_DRAFT ".venv\Scripts\python.exe" -c "import gguf" >nul 2>nul || ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check gguf || exit /b 1
 call "bin\amd\env.cmd"
 set "WIZZA_BACKEND=hip"
 set "PYTHONUTF8=1"

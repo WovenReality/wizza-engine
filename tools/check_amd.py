@@ -35,6 +35,17 @@ class AmdTest(unittest.TestCase):
             self.assertEqual(out["args"].count("--spec"), 1)
             self.assertEqual(out["drafting"], "mtp" if on else "none")
 
+    def test_q8_blocks(self):
+        import numpy as np
+        x = np.random.default_rng(0).normal(size=4096).astype(np.float32)
+        x[:32] = 0
+        raw = q.q8_blocks(x)
+        self.assertEqual(len(raw), 4096 // 32 * 34)
+        y = q.pack.dequantize_to_f32(np.frombuffer(raw, np.uint8), "Q8_0", 4096)
+        self.assertLess(np.abs(x - y).max(), np.abs(x).max() / 127)
+        with self.assertRaises(q.Unsupported):
+            q.q8_blocks(np.full(32, np.nan))
+
     def test_engine_choice(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(q, "expert_support", return_value=""):
             for value, folder in (("hip", "amd"), ("", "bin")):

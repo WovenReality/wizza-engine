@@ -329,8 +329,38 @@ def shared_assets(root, *, bootstrap=False):
     return paths
 
 
-def _extract_mtp(refs, dest):
-    """Extract the optional NextN layer in native MTP layout. No target weights changed."""
+def q8_blocks(values):
+    """F32 -> GGML Q8_0 bytes. Drafting only, the target model checks every draft."""
+    rows = np.asarray(values, np.float32).reshape(-1, 32)
+    if not np.isfinite(rows).all():
+        raise Unsupported('Non-finite MTP weights')
+    scale = np.abs(rows).max(axis=1) / 127
+    codes = np.rint(rows / np.where(scale == 0, 1, scale)[:, None]).clip(-127, 127).astype(np.int8)
+    out = np.empty((len(rows), 34), np.uint8)
+    out[:, :2] = scale.astype('<f2').view(np.uint8).reshape(-1, 2)
+    out[:, 2:] = codes.view(np.uint8)
+    return out.tobytes()
+
+
+def _decode(t, data):
+    raw = np.frombuffer(data, np.uint8)
+    try:
+        return pack.dequantize_to_f32(raw, t.type_name, t.elements)
+    except ValueError:
+        pass
+    try:  # IQ1/IQ2/IQ3 codebooks. start-amd.cmd mtp installs this package.
+        from gguf import GGMLQuantizationType, quants
+    except ImportError as exc:
+        raise Unsupported(f'{t.type_name} needs the gguf Python package') from exc
+    return quants.dequantize(raw, GGMLQuantizationType(t.type_id)).reshape(-1)
+
+
+def _extract_mtp(refs, dest, *, requantize=False):
+    """Extract the optional NextN layer in native MTP layout. No target weights changed.
+
+    The native loader wants Q8_0 matrices. requantize converts other formats.
+    Routed experts are always copied as stored.
+    """
     def read(key):
         path, t = refs[key]
         with path.path.open('rb') as src:
@@ -355,17 +385,21 @@ def _extract_mtp(refs, dest):
             stop = end if end is not None else count
             if fmt == 'q8_0':
                 if t.type_name != 'Q8_0':
-                    raise Unsupported(f'{source} is {t.type_name}, needs Q8_0')
+                    if not requantize:
+                        raise Unsupported(f'{source} is {t.type_name}, needs Q8_0')
+                    data = q8_blocks(_decode(t, data))
                 add(key, fmt, count, x, data)
                 return
-            values = pack.dequantize_to_f32(np.frombuffer(data,np.uint8), t.type_name, t.elements)
+            values = _decode(t, data)
             values = values[start*x:stop*x]
             buf = pack._f32_to_bf16_rne(values) if fmt == 'bf16' else values.astype('<f4')
             add(key, fmt, stop - start, x, buf.tobytes())
 
         eh, raw = read('nextn.eh_proj')
-        if eh.dims != (4096,2048) or eh.type_name != 'Q8_0':
-            raise Unsupported('Unknown NextN projection layout')
+        if tuple(eh.dims) != (4096,2048) or (eh.type_name != 'Q8_0' and not requantize):
+            raise Unsupported(f'Unknown NextN projection layout ({eh.type_name} {tuple(eh.dims)})')
+        if eh.type_name != 'Q8_0':
+            raw = q8_blocks(_decode(eh, raw))
         cols = np.frombuffer(raw,np.uint8).reshape(2048,2,-1)
         for i, side in enumerate(('embedding','hidden')):
             add('fc_'+side,'q8_0',2048,2048,cols[:,i,:].tobytes())
@@ -375,8 +409,12 @@ def _extract_mtp(refs, dest):
             if source == 'nextn.hc_head':
                 emit(label+'.input_mix_weight_down', source+'_down','bf16')
             else:
-                emit(label+'.input_mix_weight_down', source+'_down_inject','bf16',0,256)
-                emit(label+'.block_inject_weight', source+'_down_inject','bf16',256,260)
+                if source+'_down_inject' in refs or not requantize:
+                    emit(label+'.input_mix_weight_down', source+'_down_inject','bf16',0,256)
+                    emit(label+'.block_inject_weight', source+'_down_inject','bf16',256,260)
+                else:
+                    emit(label+'.input_mix_weight_down', source+'_down','bf16')
+                    emit(label+'.block_inject_weight', source+'_inject','bf16')
             emit(label+'.input_mix_weight_up', source+'_up','bf16')
             emit(label+'.hc_norm', source+'_norm','f32')
         for kind in ('q','k','v','o'):
@@ -388,28 +426,33 @@ def _extract_mtp(refs, dest):
         emit('mlp.gate','ffn_gate_inp','bf16')
         emit('mlp.shared_expert_gate','ffn_gate_inp_shexp','bf16')
     (dest/'dense.txt').write_text(''.join(rows),encoding='ascii')
-    stride = 2048*512//32*34
     sources = [refs['ffn_'+k+'_exps'] for k in ('gate','up','down')]
     for i,(_,t) in enumerate(sources):
-        if t.type_name != 'Q8_0' or t.dims != ((512,2048,256) if i==2 else (2048,512,256)):
-            raise Unsupported('Unsupported MTP expert format')
+        if ((t.type_name != 'Q8_0' and not requantize) or t.type_name == 'NVFP4'
+                or tuple(t.dims) != ((512,2048,256) if i==2 else (2048,512,256))):
+            raise Unsupported(f'Unsupported MTP expert format ({t.type_name} {tuple(t.dims)})')
+    strides = [t.nbytes // 256 for _,t in sources]
+    gu = pack.gu_format(*(t.type_id for _,t in sources))
+    if gu < 0:
+        raise Unsupported('Unsupported MTP gate/up pair')
     from contextlib import ExitStack
     with ExitStack() as stack, (dest/'experts.bin').open('wb') as out:
         streams = [stack.enter_context(g.path.open('rb')) for g,t in sources]
         for src,(g,t) in zip(streams,sources):
             src.seek(g.data_start+t.offset)
         for _ in range(256):
-            for src in streams:
+            for src, stride in zip(streams, strides):
                 block = src.read(stride)
                 if len(block) != stride:
                     raise EOFError('Incomplete NextN expert')
                 out.write(block)
     (dest/'experts.txt').write_text(
-        f'format native\ngu_type 8\nd_type 8\nn_expert 256\nn_embd 2048\nn_ff 512\nblob_bytes {3*stride}\n',
+        f'format native\ngu_type {gu}\nd_type {sources[2][1].type_id}\nn_expert 256\n'
+        f'n_embd 2048\nn_ff 512\nblob_bytes {sum(strides)}\n',
         encoding='ascii')
 
 
-def prepare_mtp(primary, folder):
+def prepare_mtp(primary, folder, *, requantize=False):
     parts = pack.resolve_shards(primary)
     if header(parts[0]).metadata.get('qwen4exp.nextn_predict_layers') != 1:
         return None
@@ -428,16 +471,20 @@ def prepare_mtp(primary, folder):
     with tempfile.TemporaryDirectory(dir=folder) as work:
         tmp = Path(work)
         try:
-            _extract_mtp(refs, tmp)
+            _extract_mtp(refs, tmp, requantize=requantize)
         except (KeyError,ValueError) as exc:
             print(f'[wizza] Optional MTP unavailable: {exc}', flush=True)
+            if requantize:
+                for name, (_, t) in sorted(refs.items()):
+                    print(f'[wizza]   {name}: {t.type_name} {tuple(t.dims)}', flush=True)
             return None
         dest.mkdir(exist_ok=True)
         for n in files:
             (tmp/n).replace(dest/n)
         pack._publish_manifest(dest/'source.json',dict(version=1,sources=sources,
                                files={n:_stamp(dest/n) for n in files}))
-    print('[wizza] Auto MTP: extracted embedded NextN (Q8_0)',flush=True)
+    kinds = '/'.join(refs['ffn_'+k+'_exps'][1].type_name for k in ('gate','up','down'))
+    print(f'[wizza] Auto MTP: extracted embedded NextN (experts {kinds})',flush=True)
     return dest
 
 

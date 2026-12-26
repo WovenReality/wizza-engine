@@ -656,9 +656,9 @@ def build_auto_config(
             import wizza_amd
             df2_path = dv_path = chosen.mtp_path = None
             if wizza_amd.mtp_requested():
-                chosen.mtp_path = q4.prepare_mtp(chosen.primary_gguf, chosen.pack_dir)
+                chosen.mtp_path = q4.prepare_mtp(chosen.primary_gguf, chosen.pack_dir, requantize=True)
                 if chosen.mtp_path is None:
-                    raise ValueError("This GGUF has no usable MTP layer. Run start-amd.cmd without mtp.")
+                    raise SystemExit("[wizza] This GGUF has no usable MTP layer. Run start-amd.cmd without mtp.")
         elif chosen.mtp_path is None and (not df2_path or mode in ("hyper","turbo")):
             chosen.mtp_path = q4.prepare_mtp(chosen.primary_gguf, chosen.pack_dir)
 
