@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Wizza contributors
+// Copyright (c) 2026 Strata contributors
 // SPDX-License-Identifier: MIT
 //
 // src/kernels/hip/hip_unsloth_dp4a.cu - Clean-room AMD Wave32 DP4A decode GEMV, fused EXP_MODE=8

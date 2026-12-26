@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Wizza contributors
+// Copyright (c) 2026 Strata contributors
 // SPDX-License-Identifier: MIT
 //
 // src/kernels/hip/hip_unsloth_wmma.cu - Clean-room AMD Wave32 WMMA kernels for RDNA3 (gfx1100..1151)
