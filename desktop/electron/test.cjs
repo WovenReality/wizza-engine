@@ -4,8 +4,11 @@ const out=path.resolve(__dirname,'../build'), test=path.join(out,'frame-test.txt
 const note=s=>fs.appendFileSync(test,s+'\n');
 exports.fail=e=>{note(String(e.stack||e));app.exit(1);};
 exports.run=async win=>{
+  fs.mkdirSync(out,{recursive:true});
   fs.writeFileSync(test,'Wizza Electron '+process.versions.electron+'\n');
   win.webContents.setBackgroundThrottling(false);
+  // Wayland never draws a hidden window, so capturePage would wait forever.
+  if(process.platform==='linux')win.showInactive();
   const pause=n=>new Promise(r=>setTimeout(r,n));
   const js=s=>win.webContents.executeJavaScript(s);
   const click=async i=>{await js("document.getElementById('"+i+"').click()");await pause(200);};
