@@ -40,6 +40,41 @@ class AmdTest(unittest.TestCase):
         with patch.dict(os.environ, {"WIZZA_AMD_DRAFT": ""}):
             self.assertEqual(wizza_amd.configure(dict(args=["--pack", "p"], env={}))["drafting"], "none")
 
+    def test_borrows_the_smallest_draft_layer(self):
+        def model(root, name, quant, blob, n_ff=512, extracted=True):
+            folder = root / name
+            layer = folder / "pack/nextn"
+            layer.mkdir(parents=True)
+            (folder / f"{quant}-00001-of-00002.gguf").touch()
+            if extracted:
+                for n in ("dense.bin", "dense.txt"):
+                    (layer / n).touch()
+                (layer / "experts.txt").write_text(f"format native\nn_expert 4\nn_embd 2048\nn_ff {n_ff}\nblob_bytes {blob}\n")
+                (layer / "experts.bin").write_bytes(bytes(4 * blob))
+            return str(layer)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            big = model(root, "big", "M-AD-IQ3_S", 90)
+            small = model(root, "small", "M-AD-IQ2_XS", 50)
+            other = model(root, "other", "N-AD-IQ2_XS", 10)
+            model(root, "shape", "M-AD-A", 10, n_ff=640)
+            model(root, "fresh", "M-AD-B", 10, extracted=False)
+            for source, own, want in (("", big, small), ("", small, small), ("", other, other), ("own", big, big),
+                                      (str(root / "small"), big, small), (str(root / "shape"), big, big),
+                                      (str(root / "missing"), big, big)):
+                with patch.dict(os.environ, {"WIZZA_AMD_DRAFT_FROM": source}):
+                    self.assertEqual(wizza_amd.draft_folder(own), want)
+
+    def test_reserve_only_for_large_models(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            native = Path(tmp) / "m.gguf"
+            native.write_bytes(bytes(1000))
+            cfg = dict(args=["--pack", "p", "--native", str(native)], env={})
+            for ram, user, want in ((2000, "", "1536"), (4000, "", None), (0, "", None), (2000, "900", None)):
+                with patch.object(wizza_amd, "_ram_bytes", return_value=ram), \
+                        patch.dict(os.environ, {"WIZZA_PIN_RESERVE_MIB": user}):
+                    self.assertEqual(wizza_amd.configure(cfg)["env"].get("WIZZA_PIN_RESERVE_MIB"), want)
+
     def test_activate_only_without_nvidia(self):
         with tempfile.TemporaryDirectory() as tmp:
             for built, choice, nvidia, want in ((False, "", False, False), (True, "", False, True), (True, "", True, False),

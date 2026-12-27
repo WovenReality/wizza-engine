@@ -1,6 +1,6 @@
 # AMD Radeon (HIP) build
 
-**Experimental.** The Qwen4 and Flash Next engines compile and link for AMD. Qwen4-35B-A3B at `AD-IQ2_XS` has answered two short tests on an RX 6700 XT under Windows. Everything else is untested.
+**Experimental.** The Qwen4 and Flash Next engines compile and link for AMD. Qwen4-35B-A3B at `AD-IQ2_XS` and `AD-IQ3_S` have run short tests on an RX 6700 XT under Windows. Everything else is untested.
 
 `native-v2` derives from [Strata](https://github.com/Niko1221/Strata) v0.2.24, which supports AMD through HIP. The kernels here kept their AMD code paths. This build restores the parts that were missing around them:
 
@@ -55,6 +55,8 @@ start-amd.cmd models\qwen4-35b-a3b-iq2-xs-atomic
 ```
 
 Drafting uses the model's own MTP layer and is on when the GGUF has one. Turn it off with `start-amd.cmd nomtp`.
+
+`AD-IQ3_S` has a larger Q8_0 draft layer. With it, the first reply crashed. Start `AD-IQ2_XS` once first, and `AD-IQ3_S` then uses its draft layer. `WIZZA_AMD_DRAFT_FROM` picks a model folder, or `own` for the model's own layer. On Windows, a model file over 40% of RAM also gets 1,536 MiB of locked-memory headroom (`WIZZA_PIN_RESERVE_MIB`). Without that, the engine stopped with "cannot create the refill stream". `AD-IQ3_S` wrote SQL at about 52 tok/s without drafting and 75.7 tok/s with it (single runs). The cause of the first crash is not confirmed.
 
 `WIZZA.cmd` also starts the AMD engine when `bin\amd` holds one and no NVIDIA driver is installed. Set `WIZZA_BACKEND=cuda` to prevent that, or `WIZZA_BACKEND=hip` to choose AMD on a PC with both.
 
